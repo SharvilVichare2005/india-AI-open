@@ -1,32 +1,205 @@
-<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Twiggy Genie</title>
-<style>
-body{background:#faf6ec;color:#213b30;font:17px/1.5 system-ui;margin:5% auto;width:min(94%,980px)}h1{font: bold clamp(38px,6vw,74px) Georgia;letter-spacing:-2px;margin:18px 0}b{color:#ba421d}section,aside{background:white;border-radius:22px;padding:24px;margin-bottom:16px}input,button,select{font:inherit;padding:11px;border:1px solid #ddd;border-radius:12px;margin:4px;max-width:90%}button{background:#154735;color:white;cursor:pointer}button:hover{background:#bc481b}small{display:block;color:#647469}main{display:grid;grid-template-columns:2fr 1fr;gap:16px}#feed{height:320px;overflow:auto}p{white-space:pre-line}#msg{width:65%}strong{color:#ba421d}@media(max-width:700px){main{display:block}}[hidden]{display:none}
-</style>
-<b>✳ TWIGGY / GENIE</b><h1>What’s for dinner?</h1>
-<section id=auth><h2>Your delivery profile</h2>
-<input id=user placeholder=Username><input id=pw type=password placeholder="Password · 8+ characters"><button onclick="enter('login')">Sign in</button>
-<hr><small>New here? Set your preferences for a simulated order.</small>
-<select id=city><option>Bengaluru<option>Delhi<option>Chennai<option>Mumbai<option>Pune<option>Hyderabad</select>
-<select id=diet><option>veg<option>jain<option>eggetarian<option>nonveg</select>
-<input id=addr placeholder="Delivery address"><input id=avoid placeholder="Allergens, comma separated"><label>₹<input id=budget type=number value=500></label><button onclick="enter('signup')">Create account</button><button onclick="enter('api/eval/token')">Try as guest</button></section>
-<main hidden id=room><section><div id=feed><p>Tell me a dish, a budget or a craving. I’ll preview one order at a time. New requests replace the cart.</p></div>
-<form onsubmit="send(msg.value);return false"><input id=msg required placeholder="Spicy under ₹300"><button>Send</button></form>
-<button onclick="send('make it two')">Make it two</button><button onclick="send('my usual')">My usual</button><button onclick="voice()">Speak</button><label><input type=checkbox id=speak>Read aloud</label></section>
-<aside><small>SIMULATED DELIVERY</small><h2>Your cart</h2><p id=basket>Empty</p><button onclick="send('yes')">Yes, order</button><button onclick="send('no')">Clear</button><hr><strong id=tracking></strong><br><button onclick="send('track')">Track</button><button onclick="send('cancel')">Cancel order</button><button onclick="location.reload()">Sign out</button></aside></main><p id=err></p>
-<script>
-let token='',busy=false
-async function post(path,data){
- let r=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(data)})
- let j=await r.json();if(!r.ok)throw Error(JSON.stringify(j.detail||j.error));return j
-}
-async function enter(path){
- try{let r=await post(path,{username:user.value,password:pw.value,city:city.value,diet:diet.value,address:addr.value||'City centre',budget:+budget.value,allergens:avoid.value.split(',').map(x=>x.trim()).filter(Boolean)})
- token=r.token;auth.hidden=true;room.hidden=false;err.textContent='';render(await post('tools/view_cart',{}));watchOrders()
- }catch(e){err.textContent=e.message}}
-function render(c){basket.textContent=c.items.map(i=>i.quantity+' × '+i.name).join('\n')+'\n₹'+c.total+' / ₹'+c.budget+'\n'+c.address}
-function line(tag,t){let el=document.createElement(tag);el.textContent=t;feed.append(el);feed.scrollTop=feed.scrollHeight}
-async function send(text){if(busy)return;busy=true;msg.value='';line('b',text)
- try{let r=await post('chat',{text});line('small',r.trace.join(' → '));line('p',r.answer);render(r.cart);if(speak.checked)speechSynthesis.speak(new SpeechSynthesisUtterance(r.answer))}catch(e){err.textContent=e.message}finally{busy=false}}
-async function watchOrders(){let r=await fetch('/events',{headers:{Authorization:'Bearer '+token}});if(!r.ok)return;for await(let part of r.body.pipeThrough(new TextDecoderStream()))tracking.textContent=part.replace('data: ','').trim();watchOrders()}
-function voice(){let Engine=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Engine)return err.textContent='Voice unavailable in this browser';let v=new Engine();v.lang='en-IN';v.onresult=e=>msg.value=e.results[0][0].transcript;v.start()}
-</script>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Twiggy Genie · Food ordering</title>
+    <link rel="stylesheet" href="/static/app.css" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap row">
+        <div class="brand"><span>✳</span> Twiggy Genie</div>
+        <small id="locationLabel">India AI Open · Demo kitchen</small>
+        <button id="logout" hidden>Sign out</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="welcome">
+        <section class="hero">
+          <small>EXPLORE · 6 CITIES / 3,000 DISHES</small>
+          <h1>
+            What are you<br />
+            <em>craving?</em>
+          </h1>
+          <p>
+            Tell Genie your budget and what sounds good, or pick a dish from a
+            nearby kitchen.
+          </p>
+          <img
+            src="/static/dosa.svg"
+            alt="Illustrated golden dosa with three chutneys on a banana leaf"
+          />
+        </section>
+        <form class="panel" id="profile">
+          <h2 id="title">Plan your meal</h2>
+          <div class="tabs" id="modes">
+            <button type="button" data-mode="guest">Guest</button
+            ><button type="button" data-mode="login">Sign in</button
+            ><button type="button" data-mode="signup">Register</button>
+          </div>
+          <fieldset id="credentials" hidden disabled>
+            <label
+              >Username<input
+                id="username"
+                required
+                minlength="3"
+                maxlength="70"
+                autocomplete="username"
+            /></label>
+            <label
+              >Password<input
+                id="password"
+                type="password"
+                placeholder="At least 8 characters"
+                required
+                minlength="8"
+                maxlength="128"
+            /></label>
+          </fieldset>
+          <fieldset id="prefs">
+            <div class="pair">
+              <label
+                >Delivery city<select id="city">
+                  <option>Bengaluru</option>
+                  <option>Delhi</option>
+                  <option>Chennai</option>
+                  <option>Mumbai</option>
+                  <option>Pune</option>
+                  <option>Hyderabad</option>
+                </select></label
+              >
+              <label
+                >Budget (₹)<input
+                  id="budget"
+                  type="number"
+                  value="500"
+                  min="1"
+                  required
+              /></label>
+            </div>
+            <label
+              >Food preference<select id="diet">
+                <option value="veg">Vegetarian</option>
+                <option value="jain">Jain</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">All dishes</option>
+              </select></label
+            >
+            <label
+              >Allergens to avoid<input
+                id="avoid"
+                placeholder="e.g. peanut, dairy"
+            /></label>
+            <label
+              >Mock delivery address<input id="addr" placeholder="City centre"
+            /></label>
+          </fieldset>
+          <button id="enter" class="primary">Try as guest</button>
+          <small
+            >Simulated orders only. Use fictional details. Allergen labels are
+            sample data.</small
+          >
+        </form>
+      </div>
+      <div id="room" hidden>
+        <nav class="tabs" id="tabs">
+          <button data-tab="explore">Explore</button
+          ><button data-tab="chat">✦ Ask Genie</button
+          ><button data-tab="history">Orders</button>
+        </nav>
+        <div class="layout">
+          <div>
+            <section id="explore">
+              <div class="banner">
+                <div>
+                  <small>YOUR LOCAL MENU</small>
+                  <h2>Find your next bite</h2>
+                  <button id="ask">Ask Genie for a pick ↗</button>
+                </div>
+                <img src="/static/dosa.svg" alt="" />
+              </div>
+              <input
+                id="search"
+                type="search"
+                aria-label="Search menu"
+                placeholder="Search dishes, restaurants or cuisines"
+              />
+              <div class="pair">
+                <select id="cuisine" aria-label="Cuisine">
+                  <option value="">All cuisines</option>
+                </select>
+                <select id="sort" aria-label="Sort results">
+                  <option value="rating">Top rated</option>
+                  <option value="price">Lowest price</option>
+                  <option value="eta">Fastest delivery</option>
+                </select>
+              </div>
+              <div class="row">
+                <h3 id="count"></h3>
+                <button id="reset">Reset filters</button>
+              </div>
+              <div id="menu"></div>
+              <button id="more">Show more dishes</button>
+            </section>
+            <section id="chat" class="panel" hidden>
+              <h2>Ask Genie</h2>
+              <small
+                >New dish requests replace your cart. Check the preview before
+                saying yes.</small
+              >
+              <div id="feed" role="log">
+                <p>What sounds good? Try a cuisine, a dish or a budget.</p>
+              </div>
+              <div class="chips" id="prompts">
+                <button>Spicy under ₹300</button><button>Make it two</button
+                ><button>My usual</button>
+              </div>
+              <form id="compose" class="row">
+                <input
+                  id="msg"
+                  maxlength="500"
+                  required
+                  placeholder="Ask for a meal…"
+                  aria-label="Message"
+                /><button class="primary">Send</button>
+              </form>
+              <div class="row">
+                <button id="voice">Speak</button
+                ><label><input type="checkbox" id="speak" /> Read aloud</label>
+              </div>
+            </section>
+            <section id="history" hidden>
+              <h2>Your orders</h2>
+              <div id="orders"></div>
+            </section>
+          </div>
+          <aside id="cart" class="panel">
+            <div class="row">
+              <h2>Your cart</h2>
+              <button id="clear">Clear</button>
+            </div>
+            <div id="items"></div>
+            <progress id="meter"></progress><small id="remaining"></small>
+            <h3 class="row">Total <span id="total"></span></h3>
+            <button class="primary" id="review">Review order</button>
+            <small id="address"></small>
+            <button id="tracking" hidden></button>
+          </aside>
+        </div>
+        <button id="mobileCart" class="primary"></button>
+      </div>
+      <footer>Demo kitchen · No payments or real deliveries</footer>
+    </main>
+    <dialog id="modal">
+      <h2 id="modalTitle"></h2>
+      <p id="summary"></p>
+      <div class="row">
+        <button id="back">Go back</button
+        ><button class="primary" id="confirm">Confirm</button>
+      </div>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

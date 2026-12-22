@@ -1,5 +1,6 @@
 from app import *
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 import asyncio
 
 
@@ -166,4 +167,17 @@ async def events():
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
+@app.get("/tools/dashboard")
+@transaction
+def dashboard():
+    u = current.get()
+    return {
+        "city": u["city"],
+        "diet": u["diet"],
+        "cart": view_cart(),
+        "orders": [track_order(key) for key in reversed(u["orders"])],
+    }
+
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
 app.mount("/", server)
